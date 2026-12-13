@@ -7,7 +7,27 @@
 #include <cmath>
 #include <stdexcept>
 #include <limits>
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#endif
 using namespace std;
+
+static const char* stateText(State s) {
+    if (s == State::Open) return "ОБРЫВ";
+    if (s == State::Short) return "ЗАМЫКАНИЕ";
+    return "ИСПРАВЕН";
+}
+static string statusText(const string& s) {
+    if (s == "MODEL_FAILURE") return "Модельный отказ";
+    if (s == "OVERLOAD") return "Перегрузка";
+    if (s == "FORCED_FAULT") return "Заданный отказ";
+    if (s == "NO_DETECTED_VIOLATION") return "Нарушений не обнаружено";
+    if (s == "NO_ADDITIONAL_VIOLATION") return "Дополнительных нарушений не обнаружено";
+    if (s == "FAULT_NOT_APPLIED") return "Отказ не применён";
+    if (s == "SOLVER_ERROR") return "Ошибка решателя";
+    return s;
+}
 
 struct Event { double time; string name; State state; };
 struct Simulation {
@@ -17,21 +37,21 @@ struct Simulation {
 static double number(const string& s) {
     size_t pos = 0;
     double x = stod(s, &pos);
-    if (pos != s.size() || !isfinite(x)) throw runtime_error("Invalid number: " + s);
+    if (pos != s.size() || !isfinite(x)) throw runtime_error("Неверное число: " + s);
     return x;
 }
 static double required(istream& row) {
     string s;
-    if (!(row >> s)) throw runtime_error("Missing parameter");
+    if (!(row >> s)) throw runtime_error("Не задан параметр");
     return number(s);
 }
 static void noExtra(istream& row) {
     string s;
-    if (row >> s) throw runtime_error("Unexpected parameter: " + s);
+    if (row >> s) throw runtime_error("Лишний параметр: " + s);
 }
 static Circuit load(const string& filename, const Catalog& catalog, Simulation& sim) {
     ifstream file(filename);
-    if (!file) throw runtime_error("Cannot open " + filename);
+    if (!file) throw runtime_error("Не удалось открыть " + filename);
     string line;
     int nodes = 0, lineNo = 0;
     bool header = false;
@@ -44,78 +64,78 @@ static Circuit load(const string& filename, const Catalog& catalog, Simulation& 
         try {
             if (!header) {
                 double x = number(name);
-                if (x < 1 || x > 500 || floor(x) != x) throw runtime_error("Invalid node count");
+                if (x < 1 || x > 500 || floor(x) != x) throw runtime_error("Неверное количество узлов");
                 nodes = static_cast<int>(x);
                 noExtra(row); circuit.emplace(nodes); header = true; continue;
             }
             if (name == ".tran") {
-                if (sim.step != 0) throw runtime_error("Duplicate .tran");
+                if (sim.step != 0) throw runtime_error("Повтор .tran");
                 sim.step = required(row); sim.end = required(row);
                 if (sim.step <= 0 || sim.end <= 0 || sim.end / sim.step > 1000000)
-                    throw runtime_error("Invalid .tran (max 1 million steps)");
+                    throw runtime_error("Неверная .tran (не более миллиона шагов)");
                 noExtra(row); continue;
             }
             if (name == ".fail") {
                 Event e; e.time = required(row);
                 string mode;
-                if (!(row >> e.name >> mode) || e.time < 0) throw runtime_error("Invalid .fail");
+                if (!(row >> e.name >> mode) || e.time < 0) throw runtime_error("Неверная .fail");
                 if (mode == "open") e.state = State::Open;
                 else if (mode == "short") e.state = State::Short;
-                else throw runtime_error("Expected open or short");
+                else throw runtime_error("Ожидается open или short");
                 noExtra(row); sim.events.push_back(e); continue;
             }
             Component c; c.name = name;
-            if (!(row >> c.from >> c.to)) throw runtime_error("Invalid nodes");
+            if (!(row >> c.from >> c.to)) throw runtime_error("Неверные узлы");
             switch (name[0]) {
                 case 'R': c.type = Type::Resistor; break;
                 case 'V': c.type = Type::VoltageSource; break;
                 case 'W': c.type = Type::Wire; break;
                 case 'C': c.type = Type::Capacitor; break;
                 case 'L': c.type = Type::Inductor; break;
-                default: throw runtime_error("Unknown component: " + name);
+                default: throw runtime_error("Неизвестный компонент: " + name);
             }
             if (c.type != Type::Wire) {
                 string param;
-                if (!(row >> param)) throw runtime_error("Missing nominal");
+                if (!(row >> param)) throw runtime_error("Не задан номинал");
                 if (param[0] == '@') {
                     const auto& p = catalog.get(param.substr(1));
-                    if (p.type != name[0]) throw runtime_error("Part type mismatch");
+                    if (p.type != name[0]) throw runtime_error("Тип детали не совпадает");
                     c.spec = p; c.value = p.value;
                 } else c.value = number(param);
-                // The optional ESR is an explicit modeling input, not catalog impedance.
+
                 if (c.type == Type::VoltageSource || c.type == Type::Capacitor || c.type == Type::Inductor) {
                     if (row >> param) c.seriesR = number(param);
                 }
                 if (c.type == Type::Capacitor) {
                     if (row >> param) {
                         double leakR = number(param);
-                        if (leakR < 0) throw runtime_error("Invalid leakage resistance");
+                        if (leakR < 0) throw runtime_error("Неверное сопротивление утечки");
                         c.leakage = leakR == 0 ? 0 : 1 / leakR;
                     }
                 }
             }
             noExtra(row); circuit->add(c);
         } catch (const exception& e) {
-            throw runtime_error("Line " + to_string(lineNo) + ": " + e.what());
+            throw runtime_error("Строка " + to_string(lineNo) + ": " + e.what());
         }
     }
-    if (!circuit) throw runtime_error("Empty circuit file");
+    if (!circuit) throw runtime_error("Пустой файл схемы");
     for (const auto& c : circuit->getComponents())
         if (sim.step == 0 && (c.type == Type::Capacitor || c.type == Type::Inductor))
-            throw runtime_error("Reactive components require .tran");
+            throw runtime_error("Для конденсаторов и катушек нужна .tran");
     for (const auto& e : sim.events) {
-        if (sim.step == 0 || e.time >= sim.end) throw runtime_error(".fail must be before end of .tran");
+        if (sim.step == 0 || e.time >= sim.end) throw runtime_error(".fail должна предшествовать концу .tran");
         bool found = false;
         for (const auto& c : circuit->getComponents()) if (c.name == e.name) found = true;
-        if (!found) throw runtime_error("Unknown event component: " + e.name);
+        if (!found) throw runtime_error("Неизвестный компонент в событии: " + e.name);
     }
     stable_sort(sim.events.begin(), sim.events.end(), [](const Event& a, const Event& b) {return a.time < b.time;});
     return *circuit;
 }
 
 static void logEvent(ostream& log, double t, const string& name, const string& text, bool echo = true) {
-    if (echo) cout << '[' << t << " s] " << name << ": " << text << '\n';
-    log << '[' << t << " s] " << name << ": " << text << '\n';
+    if (echo) cout << '[' << t << " с] " << name << ": " << text << '\n';
+    log << '[' << t << " с] " << name << ": " << text << '\n';
 }
 static void saveRows(ostream& out, const Circuit& circuit, const Result& r, double t) {
     const auto& a = circuit.getComponents();
@@ -127,24 +147,24 @@ static void saveRows(ostream& out, const Circuit& circuit, const Result& r, doub
     }
 }
 static void printResult(const Circuit& circuit, const Result& r) {
-    cout << "\nNODE POTENTIALS (relative to local reference)\n";
+    cout << "\nПОТЕНЦИАЛЫ УЗЛОВ (относительно локального нуля)\n";
     for (size_t i = 0; i < r.potentials.size(); ++i)
-        cout << "Node " << i << ": " << r.potentials[i] << " V [island " << r.groups[i] << "]\n";
+        cout << "Узел " << i << ": " << r.potentials[i] << " В [группа " << r.groups[i] << "]\n";
     const auto& a = circuit.getComponents();
-    cout << "\nCOMPONENTS\n";
+    cout << "\nКОМПОНЕНТЫ\n";
     for (size_t i = 0; i < a.size(); ++i) {
         const auto& c = a[i];
         cout << c.name;
         if (c.spec) cout << " (" << c.spec->manufacturer << ' ' << c.spec->partNumber << ')';
-        cout << ": " << stateName(c.state) << ", U=" << r.voltages[i] << " V, I=" << r.currents[i]
-             << " A, P_loss=" << r.powers[i] << " W, T=" << c.temperature << " C";
-        if (c.overloaded) cout << " [OVERLOAD]";
+        cout << ": " << stateText(c.state) << ", U=" << r.voltages[i] << " В, I=" << r.currents[i]
+             << " А, P_потерь=" << r.powers[i] << " Вт, T=" << c.temperature << " °C";
+        if (c.overloaded) cout << " [ПЕРЕГРУЗКА]";
         cout << '\n';
     }
-    cout << "Scaled residual: " << r.residual << '\n';
+    cout << "Масштабированная невязка: " << r.residual << '\n';
 }
 
-// Illustrative thermal model, not measured parameters for these part numbers.
+// Тепловые параметры условные, не из даташитов.
 struct Thermal { double rth, cth, limit; };
 static Thermal thermal(const Component& c) {
     if (c.type == Type::Capacitor) return {40, 0.1, 120};
@@ -157,7 +177,7 @@ static bool checkRating(const Component& c, const Result& r, size_t i) {
         return r.memory[i] > c.spec->ratedVoltage || r.memory[i] < 0;
     return false;
 }
-// Evaluate one accepted time step. Apply newly detected failures only after saving it.
+
 static vector<pair<string, State>> update(Circuit& circuit, const Result& r, double h,
                                           double t, ostream& log, bool echo = true) {
     vector<pair<string, State>> failures;
@@ -167,31 +187,30 @@ static vector<pair<string, State>> update(Circuit& circuit, const Result& r, dou
         c.memory = r.memory[i];
         bool overload = checkRating(c, r, i);
         if (overload != c.overloaded)
-            logEvent(log, t, c.name, overload ? "OVERLOAD: rating exceeded" : "rating recovered", echo);
+            logEvent(log, t, c.name, overload ? "ПЕРЕГРУЗКА: превышен номинал" : "Нагрузка вернулась в допустимые пределы", echo);
         c.overloaded = overload;
         if (!c.spec || c.state != State::Working || h == 0) continue;
         Thermal q = thermal(c);
         double target = 25 + r.powers[i] * q.rth;
-        // Exact thermal solution for constant power over this step.
+
         c.temperature += (target - c.temperature) * (-expm1(-h / (q.rth * q.cth)));
         if (c.type == Type::Capacitor) {
             double u = r.memory[i];
             double stress = max(0.0, u / c.spec->ratedVoltage - 1);
-            // Reverse polarity and overvoltage damage are demonstration assumptions.
+
             if (u < 0) stress += -u / c.spec->ratedVoltage;
             c.damage += h * 5 * stress * stress;
         }
-        if (!isfinite(c.temperature) || !isfinite(c.damage)) throw runtime_error("Invalid thermal state");
+        if (!isfinite(c.temperature) || !isfinite(c.damage)) throw runtime_error("Некорректное тепловое состояние");
         if (c.temperature >= q.limit || c.damage >= 1) {
-            string reason = c.temperature >= q.limit ? "thermal threshold" : "voltage damage threshold";
-            logEvent(log, t, c.name, reason + " reached (model)", echo);
+            string reason = c.temperature >= q.limit ? "Достигнут температурный порог" : "Достигнут порог повреждения от напряжения";
+            logEvent(log, t, c.name, reason + " (модель)", echo);
             failures.push_back({c.name, c.type == Type::Capacitor ? State::Short : State::Open});
         }
     }
     return failures;
 }
 
-// Peaks are accumulated only from accepted samples, not from trial calculations.
 struct Peak {
     double voltage = NAN, current = NAN, power = NAN, temperature = NAN;
     double load = NAN;
@@ -259,7 +278,7 @@ static RunReport run(Circuit circuit, const Simulation& sim, ostream& csv, ostre
         size_t eventIndex = 0;
         Result last;
         Circuit lastCircuit = circuit;
-        logEvent(log, t, "SIM", "Started (illustrative failure model)", verbose);
+        logEvent(log, t, "СИМ", "Запуск (приближённая модель отказов)", verbose);
         while (t < sim.end) {
             while (eventIndex < sim.events.size() && sim.events[eventIndex].time <= t) {
                 const auto& e = sim.events[eventIndex++];
@@ -268,64 +287,65 @@ static RunReport run(Circuit circuit, const Simulation& sim, ostream& csv, ostre
                 if (working) {
                     circuit.fail(e.name, e.state);
                     report.forcedFailures.push_back(e.name);
-                    logEvent(log, t, e.name, string("FORCED FAILURE -> ") + stateName(e.state), verbose);
-                    logEvent(log, t, "SIM", "Topology will be rebuilt", verbose);
-                } else logEvent(log, t, e.name, "Scheduled fault skipped: already failed", verbose);
+                    logEvent(log, t, e.name, string("ЗАДАННЫЙ ОТКАЗ -> ") + stateText(e.state), verbose);
+                    logEvent(log, t, "СИМ", "Топология будет перестроена", verbose);
+                } else logEvent(log, t, e.name, "Заданный отказ пропущен: компонент уже отказал", verbose);
             }
             double boundary = sim.end;
             if (eventIndex < sim.events.size()) boundary = min(boundary, sim.events[eventIndex].time);
             double next = min(boundary, t + sim.step);
             if (boundary - next <= 1e-10 * sim.step) next = boundary;
             double h = next - t;
-            if (!(h > 0) || ++report.steps > 1000000) throw runtime_error("Step count or resolution exceeded");
+            if (!(h > 0) || ++report.steps > 1000000) throw runtime_error("Превышено число шагов или исчерпана точность времени");
             last = circuit.solve(h);
             t = next;
             auto failures = update(circuit, last, h, t, log, verbose);
             observe(report, circuit, last);
             if (saveSamples) saveRows(csv, circuit, last, t);
             if (verbose) lastCircuit = circuit;
+            // Сначала сохраняем шаг, потом ломаем элементы, чтобы не смешать два состояния.
             for (const auto& f : failures) {
                 circuit.fail(f.first, f.second);
                 report.modelFailures.push_back(f.first);
-                logEvent(log, t, f.first, string("MODEL FAILURE -> ") + stateName(f.second), verbose);
-                logEvent(log, t, "SIM", "Topology will be rebuilt", verbose);
+                logEvent(log, t, f.first, string("МОДЕЛЬНЫЙ ОТКАЗ -> ") + stateText(f.second), verbose);
+                logEvent(log, t, "СИМ", "Топология будет перестроена", verbose);
             }
         }
         if (verbose) printResult(lastCircuit, last);
     }
     for (const auto& c : circuit.getComponents()) report.finalStates.push_back(c.state);
     if (verbose) {
-        cout << "\nSIMULATION SUMMARY\nSteps: " << report.steps
-             << "\nForced failures: " << report.forcedFailures.size()
-             << "\nModel failures: " << report.modelFailures.size() << '\n';
-        cout << "Final component states (after boundary events):\n";
-        for (const auto& c : circuit.getComponents()) cout << c.name << ": " << stateName(c.state) << '\n';
+        cout << "\nИТОГ МОДЕЛИРОВАНИЯ\nШагов: " << report.steps
+             << "\nЗаданных отказов: " << report.forcedFailures.size()
+             << "\nМодельных отказов: " << report.modelFailures.size() << '\n';
+        cout << "Конечные состояния (после событий на границе шага):\n";
+        for (const auto& c : circuit.getComponents()) cout << c.name << ": " << stateText(c.state) << '\n';
     }
     return report;
 }
 static void savePeaks(const Circuit& circuit, const RunReport& report) {
     ofstream out("peaks.csv");
-    if (!out) throw runtime_error("Cannot create peaks.csv");
+    if (!out) throw runtime_error("Не удалось создать peaks.csv");
     out << setprecision(12);
     out << "name,max_abs_voltage_V,max_abs_current_A,max_loss_W,max_temperature_C,max_rating_ratio,ever_overloaded,final_state\n";
     const auto& a = circuit.getComponents();
-    cout << "\nPEAK LOADS (sampled)\n";
+    cout << "\nМАКСИМАЛЬНЫЕ НАГРУЗКИ (по шагам)\n";
     for (size_t i = 0; i < a.size(); ++i) {
         const auto& p = report.peaks[i];
         out << csvText(a[i].name) << ',' << p.voltage << ',' << p.current << ',' << p.power
             << ',' << p.temperature << ',' << p.load << ',' << p.overloaded << ',' << stateName(report.finalStates[i]) << '\n';
         if (a[i].spec) {
-            cout << a[i].name << ": rating ratio=" << p.load << ", Tmax=" << p.temperature << " C";
-            if (p.overloaded) cout << " [OVERLOAD]";
+            cout << a[i].name << ": отношение к номиналу=" << p.load << ", Tmax=" << p.temperature << " °C";
+            if (p.overloaded) cout << " [ПЕРЕГРУЗКА]";
             cout << '\n';
         }
     }
-    cout << "RESULT: " << verdict(report) << '\n';
-    cout << "Only implemented ratings checked; no guarantee of stability or functionality.\n";
+    cout << "РЕЗУЛЬТАТ: " << statusText(verdict(report)) << '\n';
+    cout << "Проверены только реализованные ограничения; устойчивость и работоспособность не гарантируются.\n";
 }
-// Each trial starts from the same initial circuit, with a single injected fault.
+
 static int stress(const Circuit& circuit, Simulation sim, double time) {
-    if (sim.step <= 0 || time < 0 || time >= sim.end) throw runtime_error("Stress requires .tran and a fault time in [0, end)");
+    if (sim.step <= 0 || time < 0 || time >= sim.end) throw runtime_error("Для стресс-теста нужны .tran и время отказа от 0 до конца расчёта (не включая конец)");
     vector<Event> trials;
     for (const auto& c : circuit.getComponents()) {
         if (c.type == Type::VoltageSource) continue;
@@ -333,11 +353,11 @@ static int stress(const Circuit& circuit, Simulation sim, double time) {
         if (c.type != Type::Wire) trials.push_back({time, c.name, State::Short});
     }
     if ((trials.size() + 1.0) * (ceil(sim.end / sim.step) + 1) > 2000000)
-        throw runtime_error("Stress run too large; reduce duration, components or number of steps");
-    if (!sim.events.empty()) cout << "Stress: ignoring scheduled .fail directives; testing single faults only.\n";
+        throw runtime_error("Слишком большой стресс-тест: уменьшите длительность, число элементов или шагов");
+    if (!sim.events.empty()) cout << "Стресс-тест: директивы .fail игнорируются, проверяются одиночные отказы.\n";
     sim.events.clear();
     ofstream table("stress.csv"), log("stress_events.txt");
-    if (!table || !log) throw runtime_error("Cannot create stress output");
+    if (!table || !log) throw runtime_error("Не удалось создать файлы стресс-теста");
     table << "target,mode,status,forced_applied,model_failures,overloaded_components,error\n";
     log << setprecision(12);
     ostringstream unused;
@@ -347,15 +367,15 @@ static int stress(const Circuit& circuit, Simulation sim, double time) {
             if (r.peaks[i].overloaded) names.push_back(circuit.getComponents()[i].name);
         return join(names);
     };
-    log << "=== BASELINE ===\n";
+    log << "=== ИСХОДНАЯ СХЕМА ===\n";
     RunReport base = run(circuit, sim, unused, log, false, false);
     table << "BASELINE,NONE," << verdict(base) << ",0," << csvText(join(base.modelFailures))
           << ',' << csvText(overloads(base)) << ",\n";
-    cout << "BASELINE: " << verdict(base) << "\nFault time: " << time << " s\n";
+    cout << "ИСХОДНАЯ СХЕМА: " << statusText(verdict(base)) << "\nВремя отказа: " << time << " с\n";
     int failures = 0, overloaded = 0, clean = 0, skipped = 0, errors = 0;
     for (const auto& e : trials) {
         sim.events = {e};
-        log << "\n=== " << e.name << ' ' << stateName(e.state) << " ===\n";
+        log << "\n=== " << e.name << ' ' << stateText(e.state) << " ===\n";
         string status;
         try {
             RunReport r = run(circuit, sim, unused, log, false, false);
@@ -370,23 +390,26 @@ static int stress(const Circuit& circuit, Simulation sim, double time) {
         } catch (const exception& ex) {
             status = "SOLVER_ERROR"; ++errors;
             table << csvText(e.name) << ',' << stateName(e.state) << ',' << status << ",,,," << csvText(ex.what()) << '\n';
-            log << "ERROR: " << ex.what() << '\n';
+            log << "ОШИБКА: " << ex.what() << '\n';
         }
-        cout << e.name << ' ' << stateName(e.state) << ": " << status << '\n';
+        cout << e.name << ' ' << stateText(e.state) << ": " << statusText(status) << '\n';
     }
-    cout << "\nSTRESS SUMMARY\nTrials: " << trials.size() << "\nModel failures: " << failures
-         << "\nOverload only: " << overloaded << "\nNo detected additional violation: " << clean
-         << "\nFault not applied: " << skipped << "\nSolver errors: " << errors << '\n';
-    cout << "Saved stress.csv and stress_events.txt\n";
-    cout << "Compare trials with baseline; existing violations are not necessarily caused by the injected fault.\n";
-    cout << "Sources excluded; functional success and mathematical stability not evaluated.\n";
+    cout << "\nИТОГ СТРЕСС-ТЕСТА\nСценариев: " << trials.size() << "\nМодельных отказов: " << failures
+         << "\nТолько перегрузка: " << overloaded << "\nБез дополнительных нарушений: " << clean
+         << "\nОтказ не применён: " << skipped << "\nОшибок решателя: " << errors << '\n';
+    cout << "Сохранены stress.csv и stress_events.txt\n";
+    cout << "Сравнивайте с исходной схемой: нарушения могли существовать до заданного отказа.\n";
+    cout << "Источники исключены; работоспособность и математическая устойчивость не оцениваются.\n";
     return errors ? 2 : 0;
 }
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+#endif
     try {
         bool doStress = argc > 1 && string(argv[1]) == "--stress";
         if ((!doStress && argc > 2) || (doStress && argc > 4))
-            throw runtime_error("Usage: ElectroSandbox [file] or ElectroSandbox --stress [file] [fault_time]");
+            throw runtime_error("Запуск: ElectroSandbox [файл] или ElectroSandbox --stress [файл] [время_отказа]");
         string input = doStress ? (argc > 2 ? argv[2] : "circuit.txt") : (argc > 1 ? argv[1] : "circuit.txt");
         Catalog catalog("parts.txt");
         Simulation sim;
@@ -394,13 +417,13 @@ int main(int argc, char** argv) {
         cout << setprecision(9);
         if (doStress) return stress(circuit, sim, argc > 3 ? number(argv[3]) : sim.end * 0.1);
         ofstream csv("results.csv"), log("events.txt");
-        if (!csv || !log) throw runtime_error("Cannot create output files");
+        if (!csv || !log) throw runtime_error("Не удалось создать выходные файлы");
         csv << setprecision(12); log << setprecision(12);
         auto report = run(circuit, sim, csv, log, true, true);
         savePeaks(circuit, report);
-        cout << "Saved results.csv, events.txt and peaks.csv\n";
+        cout << "Сохранены results.csv, events.txt и peaks.csv\n";
         return 0;
     } catch (const exception& e) {
-        cerr << "ERROR: " << e.what() << '\n'; return 1;
+        cerr << "ОШИБКА: " << e.what() << '\n'; return 1;
     }
 }

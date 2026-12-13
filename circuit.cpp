@@ -14,41 +14,42 @@ const char* stateName(State s) {
     return "WORKING";
 }
 Circuit::Circuit(int n) : nodes(n) {
-    if (n < 1 || n > 500) throw runtime_error("Node count must be 1..500");
+    if (n < 1 || n > 500) throw runtime_error("Количество узлов должно быть от 1 до 500");
 }
 void Circuit::add(Component c) {
     if (c.from < 0 || c.from >= nodes || c.to < 0 || c.to >= nodes)
-        throw runtime_error("Invalid node: " + c.name);
-    for (const auto& e : elements) if (e.name == c.name) throw runtime_error("Duplicate name: " + c.name);
+        throw runtime_error("Неверный узел: " + c.name);
+    for (const auto& e : elements) if (e.name == c.name) throw runtime_error("Повтор имени: " + c.name);
     if (!isfinite(c.value) || !isfinite(c.seriesR) || !isfinite(c.leakage) ||
-        c.seriesR < 0 || c.leakage < 0) throw runtime_error("Invalid parameter: " + c.name);
+        c.seriesR < 0 || c.leakage < 0) throw runtime_error("Неверный параметр: " + c.name);
     if ((c.type == Type::Resistor || c.type == Type::Capacitor || c.type == Type::Inductor) && c.value <= 0)
-        throw runtime_error("Positive nominal required: " + c.name);
+        throw runtime_error("Номинал должен быть положительным: " + c.name);
     elements.push_back(c);
 }
 void Circuit::fail(const string& name, State state) {
     for (auto& c : elements) if (c.name == name) {
-        if (c.state != State::Working) throw runtime_error("Already failed: " + name);
+        if (c.state != State::Working) throw runtime_error("Компонент уже отказал: " + name);
         c.state = state; c.memory = 0; c.overloaded = false;
         return;
     }
-    throw runtime_error("Unknown component: " + name);
+    throw runtime_error("Неизвестный компонент: " + name);
 }
-// Linear companion branch: current = g * voltage + j.
+
 struct Branch { double g = 0, j = 0; };
-static constexpr double shortR = 0.01; // illustrative failed-state resistance
+static constexpr double shortR = 0.01;
+// C и L на шаге заменяем ветвью I = gU + j, память берём с прошлого шага.
 static Branch equivalent(const Component& c, double h) {
     if (c.state == State::Short) return {1.0 / shortR, 0};
     if (c.state == State::Open) return {};
     if (c.type == Type::Resistor) return {1.0 / c.value, 0};
     if (c.type == Type::Capacitor) {
-        if (h <= 0) throw runtime_error("Capacitor requires .tran");
+        if (h <= 0) throw runtime_error("Для конденсатора нужна .tran");
         double gc = c.value / h, g = gc + c.leakage;
         double d = 1 + c.seriesR * g;
         return {g / d, -gc * c.memory / d};
     }
     if (c.type == Type::Inductor) {
-        if (h <= 0) throw runtime_error("Inductor requires .tran");
+        if (h <= 0) throw runtime_error("Для катушки нужна .tran");
         double z = c.value / h;
         return {1 / (c.seriesR + z), z * c.memory / (c.seriesR + z)};
     }
@@ -71,7 +72,8 @@ Result Circuit::solve(double h) const {
         if (index[root] == -1) index[root] = count++;
         mapping[i] = index[root];
     }
-    // Open branches must not connect independent islands.
+
+    // Обрывы выкидываем из графа, иначе DFS склеит независимые куски схемы.
     vector<vector<int>> graph(count);
     for (const auto& c : elements) {
         if (c.state == State::Open) continue;
@@ -97,14 +99,14 @@ Result Circuit::solve(double h) const {
         int i = equation[mapping[c.from]], j = equation[mapping[c.to]];
         if (source(c)) {
             if (mapping[c.from] == mapping[c.to] && c.seriesR == 0)
-                throw runtime_error("Shorted ideal voltage source: " + c.name);
+                throw runtime_error("Замкнут идеальный источник напряжения: " + c.name);
             stamp(a, i, k, 1); stamp(a, j, k, -1);
             stamp(a, k, i, 1); stamp(a, k, j, -1);
-            a[k][k] -= c.seriesR; // terminal U = E + R_internal * I
+            a[k][k] -= c.seriesR;
             b[k++] = c.value;
         } else {
             Branch p = equivalent(c, h); branches[z] = p;
-            if (!isfinite(p.g) || !isfinite(p.j)) throw runtime_error("Invalid companion model");
+            if (!isfinite(p.g) || !isfinite(p.j)) throw runtime_error("Некорректная эквивалентная ветвь");
             if (i == j) continue;
             stamp(a, i, i, p.g); stamp(a, j, j, p.g);
             stamp(a, i, j, -p.g); stamp(a, j, i, -p.g);
@@ -119,10 +121,10 @@ Result Circuit::solve(double h) const {
         for (size_t j = 0; j < x.size(); ++j) {
             double term = a[i][j] * x[j]; sum += term; scale += abs(term);
         }
-        if (!isfinite(sum) || !isfinite(scale)) throw runtime_error("Invalid residual");
+        if (!isfinite(sum) || !isfinite(scale)) throw runtime_error("Некорректная невязка");
         r.residual = max(r.residual, abs(sum - b[i]) / max(scale, 1e-15));
     }
-    if (r.residual > 1e-7) throw runtime_error("Large scaled matrix residual");
+    if (r.residual > 1e-7) throw runtime_error("Слишком большая масштабированная невязка");
     for (int i = 0; i < nodes; ++i) {
         int id = equation[mapping[i]];
         r.potentials.push_back(id < 0 ? 0 : x[id]);
@@ -148,7 +150,7 @@ Result Circuit::solve(double h) const {
             if (c.type == Type::Inductor) { memory = i; p = i*i*c.seriesR; }
         }
         if ((!wire(c) && !isfinite(i)) || !isfinite(p) || !isfinite(memory))
-            throw runtime_error("Non-finite result: " + c.name);
+            throw runtime_error("Неконечный результат: " + c.name);
         r.voltages.push_back(u); r.currents.push_back(i); r.powers.push_back(p); r.memory.push_back(memory);
     }
     return r;

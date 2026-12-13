@@ -11,10 +11,10 @@ struct Component {
     Type type = Type::Resistor;
     int from = 0, to = 0;
     double value = 0;
-    double seriesR = 0, leakage = 0; // leakage conductance, S
+    double seriesR = 0, leakage = 0;
     std::optional<PartSpec> spec;
-    // State variables from the previous accepted time step.
-    double memory = 0; // capacitor voltage or inductor current
+
+    double memory = 0;
     double temperature = 25, damage = 0;
     State state = State::Working;
     bool overloaded = false;

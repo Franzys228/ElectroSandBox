@@ -6,15 +6,17 @@ using namespace std;
 
 vector<double> gauss(vector<vector<double>> a, vector<double> b) {
     int n = static_cast<int>(b.size());
-    if (a.size() != b.size()) throw runtime_error("Invalid matrix size");
+    if (a.size() != b.size()) throw runtime_error("Неверный размер матрицы");
+
+    // Сначала нормируем строки: иначе мелкие проводимости легко потерять.
     for (int i = 0; i < n; ++i) {
-        if (a[i].size() != b.size()) throw runtime_error("Invalid matrix row");
+        if (a[i].size() != b.size()) throw runtime_error("Неверный размер строки матрицы");
         double scale = 0;
         for (double v : a[i]) {
-            if (!isfinite(v)) throw runtime_error("Non-finite matrix");
+            if (!isfinite(v)) throw runtime_error("Неконечное значение в матрице");
             scale = max(scale, abs(v));
         }
-        if (scale == 0 || !isfinite(b[i])) throw runtime_error("Singular or invalid matrix");
+        if (scale == 0 || !isfinite(b[i])) throw runtime_error("Вырожденная или некорректная матрица");
         for (double& v : a[i]) v /= scale;
         b[i] /= scale;
     }
@@ -22,7 +24,7 @@ vector<double> gauss(vector<vector<double>> a, vector<double> b) {
         int p = i;
         for (int j = i + 1; j < n; ++j)
             if (abs(a[j][i]) > abs(a[p][i])) p = j;
-        if (abs(a[p][i]) < 1e-14) throw runtime_error("Singular or ill-conditioned matrix");
+        if (abs(a[p][i]) < 1e-14) throw runtime_error("Вырожденная или плохо обусловленная матрица");
         swap(a[i], a[p]);
         swap(b[i], b[p]);
         for (int j = i + 1; j < n; ++j) {
@@ -37,7 +39,7 @@ vector<double> gauss(vector<vector<double>> a, vector<double> b) {
         double s = b[i];
         for (int j = i + 1; j < n; ++j) s -= a[i][j] * x[j];
         x[i] = s / a[i][i];
-        if (!isfinite(x[i])) throw runtime_error("Non-finite solution");
+        if (!isfinite(x[i])) throw runtime_error("Неконечное значение решения");
     }
     return x;
 }
