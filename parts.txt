@@ -1,0 +1,8 @@
+# Existing catalog from earlier project version; ratings are not failure thresholds.
+R YAGEO CFR-25JB-52-10R 10 5 0.25
+R YAGEO CFR-25JB-52-100R 100 5 0.25
+R YAGEO CFR-25JB-52-200R 200 5 0.25
+R YAGEO CFR-25JB-52-1K 1000 5 0.25
+R YAGEO CFR-25JB-52-10K 10000 5 0.25
+C Panasonic EEU-FR1C102 0.001 20 16 0.028 1.79
+C Panasonic EEU-FR1E471 0.00047 20 25 0.043 1.29

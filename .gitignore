@@ -1,0 +1,11 @@
+*.exe
+*.o
+*.obj
+results.csv
+peaks.csv
+stress.csv
+events.txt
+stress_events.txt
+.vscode/
+build/
+__pycache__/
