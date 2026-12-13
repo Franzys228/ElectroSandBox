@@ -293,7 +293,7 @@ static RunReport run(Circuit circuit, const Simulation& sim, ostream& csv, ostre
             }
             double boundary = sim.end;
             if (eventIndex < sim.events.size()) boundary = min(boundary, sim.events[eventIndex].time);
-            double next = min(boundary, t + sim.step);
+            double next = min(boundary, t + sim.step); //вот эту залупу переделать на переменный шаг потом
             if (boundary - next <= 1e-10 * sim.step) next = boundary;
             double h = next - t;
             if (!(h > 0) || ++report.steps > 1000000) throw runtime_error("Превышено число шагов или исчерпана точность времени");
