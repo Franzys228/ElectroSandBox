@@ -7,7 +7,6 @@ using namespace std;
 vector<double> gauss(vector<vector<double>> a, vector<double> b) {
     int n = static_cast<int>(b.size());
     if (a.size() != b.size()) throw runtime_error("Invalid matrix size");
-    // Scale each equation before partial pivoting: MNA mixes different units.
     for (int i = 0; i < n; ++i) {
         if (a[i].size() != b.size()) throw runtime_error("Invalid matrix row");
         double scale = 0;
